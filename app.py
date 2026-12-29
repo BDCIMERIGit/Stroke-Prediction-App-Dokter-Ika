@@ -6,7 +6,7 @@ import pickle
 import os
 
 # ==============================================================================
-# 1. KONFIGURASI HALAMAN & CUSTOM CSS (Gaya Handle Triage / Nexchain)
+# 1. KONFIGURASI HALAMAN & CUSTOM CSS
 # ==============================================================================
 st.set_page_config(
     page_title="Stroke Outcome Predictor | NIHSS 7 & mRS 90",
@@ -144,10 +144,10 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# 2. FUNGSI LOAD MODEL (.pkl)
+# 2. FUNGSI LOAD & EKSTRAKSI MODEL (.pkl)
 # ==============================================================================
 @st.cache_resource
-def load_model(filepath):
+def load_raw_file(filepath):
     if not os.path.exists(filepath):
         return None
     try:
@@ -156,11 +156,35 @@ def load_model(filepath):
         with open(filepath, "rb") as f:
             return pickle.load(f)
 
-model_nihss7 = load_model("best_model_NIHSS7.pkl")
-model_mrs90 = load_model("best_model_mRS90_dr ika.pkl")
+def extract_model(obj):
+    """Mengekstrak objek model jika file .pkl berupa dict atau tuple/list."""
+    if obj is None:
+        return None, None
+    if hasattr(obj, "predict"):
+        return obj, None
+    if isinstance(obj, dict):
+        for key in ["model", "best_model", "pipeline", "estimator", "clf"]:
+            if key in obj and hasattr(obj[key], "predict"):
+                return obj[key], obj
+        for v in obj.values():
+            if hasattr(v, "predict"):
+                return v, obj
+        return None, obj
+    if isinstance(obj, (tuple, list)):
+        for item in obj:
+            if hasattr(item, "predict"):
+                return item, obj
+        return None, obj
+    return None, obj
+
+raw_nihss7 = load_raw_file("best_model_NIHSS7.pkl")
+model_nihss7, meta_nihss7 = extract_model(raw_nihss7)
+
+raw_mrs90 = load_raw_file("best_model_mRS90_dr ika.pkl")
+model_mrs90, meta_mrs90 = extract_model(raw_mrs90)
 
 # ==============================================================================
-# 3. INISIALISASI SESSION STATE (Agar hasil NIHSS 7 tersimpan ke Tahap 2)
+# 3. INISIALISASI SESSION STATE
 # ==============================================================================
 if "nihss7_done" not in st.session_state:
     st.session_state.nihss7_done = False
@@ -179,7 +203,6 @@ if "mrs90_prob_good" not in st.session_state:
 if "mrs90_prob_bad" not in st.session_state:
     st.session_state.mrs90_prob_bad = 0.0
 
-# Helper untuk menampilkan visual bar probabilitas ala Handle Triage
 def render_probability_result(title, pred_class, prob_good, prob_bad):
     is_good = (pred_class == 0)
     box_class = "result-box-good" if is_good else "result-box-bad"
@@ -226,11 +249,19 @@ with st.sidebar:
     st.markdown("**Status File Model:**")
     if model_nihss7 is not None:
         st.success("✅ `best_model_NIHSS7.pkl` siap")
+    elif raw_nihss7 is not None:
+        st.warning(f"⚠️ `best_model_NIHSS7.pkl` dimuat ({type(raw_nihss7).__name__}), tapi `.predict()` tidak ditemukan")
+        if isinstance(raw_nihss7, dict):
+            st.caption(f"Keys: {list(raw_nihss7.keys())}")
     else:
         st.error("❌ `best_model_NIHSS7.pkl` tidak ditemukan")
 
     if model_mrs90 is not None:
         st.success("✅ `best_model_mRS90_dr ika.pkl` siap")
+    elif raw_mrs90 is not None:
+        st.warning(f"⚠️ `best_model_mRS90_dr ika.pkl` dimuat ({type(raw_mrs90).__name__}), tapi `.predict()` tidak ditemukan")
+        if isinstance(raw_mrs90, dict):
+            st.caption(f"Keys: {list(raw_mrs90.keys())}")
     else:
         st.error("❌ `best_model_mRS90_dr ika.pkl` tidak ditemukan")
 
@@ -323,7 +354,12 @@ with col_input1:
 
     if btn_diag1:
         if model_nihss7 is None:
-            st.error("File `best_model_NIHSS7.pkl` tidak ditemukan di folder aplikasi.")
+            st.error(
+                f"Objek model `best_model_NIHSS7.pkl` tidak valid atau tidak memiliki fungsi `.predict()`. "
+                f"Tipe terdeteksi: `{type(raw_nihss7).__name__}`"
+            )
+            if isinstance(raw_nihss7, dict):
+                st.write("Keys di dalam file `.pkl`:", list(raw_nihss7.keys()))
         else:
             input_nihss7 = pd.DataFrame([{
                 'JK_coding': jk_coding,
@@ -338,21 +374,23 @@ with col_input1:
                 'NIHSS24_coding': nihss24_coding
             }])
 
-            pred = int(model_nihss7.predict(input_nihss7)[0])
-            if hasattr(model_nihss7, "predict_proba"):
-                probs = model_nihss7.predict_proba(input_nihss7)[0]
-                prob_good = float(probs[0]) * 100
-                prob_bad = float(probs[1]) * 100
-            else:
-                prob_good = 100.0 if pred == 0 else 0.0
-                prob_bad = 100.0 - prob_good
+            try:
+                pred = int(model_nihss7.predict(input_nihss7)[0])
+                if hasattr(model_nihss7, "predict_proba"):
+                    probs = model_nihss7.predict_proba(input_nihss7)[0]
+                    prob_good = float(probs[0]) * 100
+                    prob_bad = float(probs[1]) * 100
+                else:
+                    prob_good = 100.0 if pred == 0 else 0.0
+                    prob_bad = 100.0 - prob_good
 
-            st.session_state.nihss7_done = True
-            st.session_state.nihss7_pred = pred
-            st.session_state.nihss7_prob_good = prob_good
-            st.session_state.nihss7_prob_bad = prob_bad
-            # Reset mRS90 jika NIHSS7 dihitung ulang
-            st.session_state.mrs90_done = False
+                st.session_state.nihss7_done = True
+                st.session_state.nihss7_pred = pred
+                st.session_state.nihss7_prob_good = prob_good
+                st.session_state.nihss7_prob_bad = prob_bad
+                st.session_state.mrs90_done = False
+            except Exception as e:
+                st.error(f"Terjadi kesalahan saat prediksi NIHSS 7 Hari: {e}")
 
 with col_result1:
     st.markdown('<div class="card"><div class="card-title">📊 Hasil Diagnosis NIHSS 7 Hari</div>', unsafe_allow_html=True)
@@ -383,7 +421,6 @@ if st.session_state.nihss7_done:
     with col_input2:
         st.markdown('<div class="card"><div class="card-title">📋 Tahap 2: Input Variabel mRS 90 Hari</div>', unsafe_allow_html=True)
 
-        # Tampilkan hasil otomatis dari Tahap 1 (Disabled / Read-only)
         auto_nihss7 = st.session_state.nihss7_pred
         st.success(
             f"**Otomatis dari Tahap 1 (`NIHSS7_coding`):** "
@@ -391,10 +428,6 @@ if st.session_state.nihss7_done:
             f"(Good: {st.session_state.nihss7_prob_good:.1f}% | Bad: {st.session_state.nihss7_prob_bad:.1f}%)"
         )
 
-        # ------------------------------------------------------------------
-        # SESUAIKAN DAFTAR VARIABEL DI BAWAH INI DENGAN MODEL mRS90 ANDA
-        # Secara default mengambil fitur yang sama dari dataset coding Anda
-        # ------------------------------------------------------------------
         d1, d2 = st.columns(2)
         with d1:
             usia_coding = st.selectbox(
@@ -453,9 +486,13 @@ if st.session_state.nihss7_done:
 
         if btn_diag2:
             if model_mrs90 is None:
-                st.error("File `best_model_mRS90_dr ika.pkl` tidak ditemukan di folder aplikasi.")
+                st.error(
+                    f"Objek model `best_model_mRS90_dr ika.pkl` tidak valid atau tidak memiliki fungsi `.predict()`. "
+                    f"Tipe terdeteksi: `{type(raw_mrs90).__name__}`"
+                )
+                if isinstance(raw_mrs90, dict):
+                    st.write("Keys di dalam file `.pkl`:", list(raw_mrs90.keys()))
             else:
-                # Kamus seluruh kandidat fitur (otomatis memasukkan hasil NIHSS7_coding)
                 all_candidate_features = {
                     'Usia_codingNEW': usia_coding,
                     'JK_coding': jk_coding,
@@ -474,10 +511,9 @@ if st.session_state.nihss7_done:
                     'ASPECTS_coding': aspects_mrs,
                     'Reperfusi_coding': reperfusi_coding,
                     'NIHSS24_coding': nihss24_coding,
-                    'NIHSS7_coding': auto_nihss7  # <-- Otomatis dari Tahap 1
+                    'NIHSS7_coding': auto_nihss7
                 }
 
-                # Otomatis menyesuaikan urutan kolom jika model menyimpan feature_names_in_
                 if hasattr(model_mrs90, "feature_names_in_"):
                     expected_cols = list(model_mrs90.feature_names_in_)
                     row_data = {col: all_candidate_features.get(col, 0) for col in expected_cols}

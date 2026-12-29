@@ -4,6 +4,7 @@ import numpy as np
 import joblib
 import pickle
 import os
+from datetime import datetime
 
 # ==============================================================================
 # 1. KONFIGURASI HALAMAN & CUSTOM CSS
@@ -202,6 +203,8 @@ if "mrs90_prob_good" not in st.session_state:
     st.session_state.mrs90_prob_good = 0.0
 if "mrs90_prob_bad" not in st.session_state:
     st.session_state.mrs90_prob_bad = 0.0
+if "history" not in st.session_state:
+    st.session_state.history = []
 
 def render_probability_result(title, pred_class, prob_good, prob_bad):
     is_good = (pred_class == 0)
@@ -269,11 +272,12 @@ with st.sidebar:
     st.markdown("**Alur Prediksi:**")
     st.markdown(f"1. **NIHSS 7 Hari:** {'✅ Selesai' if st.session_state.nihss7_done else '⏳ Menunggu Input'}")
     st.markdown(f"2. **mRS 90 Hari:** {'✅ Selesai' if st.session_state.mrs90_done else ('🔓 Siap Diisi' if st.session_state.nihss7_done else '🔒 Terkunci')}")
+    st.markdown(f"3. **Total Riwayat:** `{len(st.session_state.history)}` data")
 
     st.divider()
-    if st.button("🔄 Reset Semua Data"):
-        for key in list(st.session_state.keys()):
-            del st.session_state[key]
+    if st.button("🔄 Reset Form Input"):
+        st.session_state.nihss7_done = False
+        st.session_state.mrs90_done = False
         st.rerun()
 
 # ==============================================================================
@@ -293,6 +297,11 @@ col_input1, col_result1 = st.columns([1.3, 1], gap="large")
 
 with col_input1:
     st.markdown('<div class="card"><div class="card-title">📋 Tahap 1: Input Variabel NIHSS 7 Hari</div>', unsafe_allow_html=True)
+
+    patient_id = st.text_input(
+        "ID / Inisial Pasien (Opsional, untuk pencatatan riwayat CSV)",
+        placeholder="Contoh: P001 atau Tn. A"
+    )
 
     c1, c2 = st.columns(2)
     with c1:
@@ -389,6 +398,26 @@ with col_input1:
                 st.session_state.nihss7_prob_good = prob_good
                 st.session_state.nihss7_prob_bad = prob_bad
                 st.session_state.mrs90_done = False
+
+                # Simpan ke Riwayat Diagnosis
+                st.session_state.history.append({
+                    "Waktu": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "ID_Pasien": patient_id.strip() if patient_id.strip() else "-",
+                    "Tahap": "NIHSS 7 Hari",
+                    "Hasil_Prediksi": "Good Outcome (0)" if pred == 0 else "Bad Outcome (1)",
+                    "Prob_Good (%)": round(prob_good, 2),
+                    "Prob_Bad (%)": round(prob_bad, 2),
+                    "JK_coding": jk_coding,
+                    "Merokok_coding": merokok_coding,
+                    "TDS_coding": tds_coding,
+                    "GDS_coding": gds_coding,
+                    "ArkusKornea_coding": arkus_coding,
+                    "DDimer_coding": ddimer_coding,
+                    "Hiperfibrinogenemia_coding": fib_coding,
+                    "Albumin_coding": albumin_coding,
+                    "ASPECTS_coding": aspects_coding,
+                    "NIHSS24_coding": nihss24_coding
+                })
             except Exception as e:
                 st.error(f"Terjadi kesalahan saat prediksi NIHSS 7 Hari: {e}")
 
@@ -545,6 +574,22 @@ if st.session_state.nihss7_done:
                     st.session_state.mrs90_pred = pred2
                     st.session_state.mrs90_prob_good = prob_good2
                     st.session_state.mrs90_prob_bad = prob_bad2
+
+                    # Simpan ke Riwayat Diagnosis
+                    record = {
+                        "Waktu": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "ID_Pasien": patient_id.strip() if patient_id.strip() else "-",
+                        "Tahap": "mRS 90 Hari",
+                        "Hasil_Prediksi": "Good Outcome (0)" if pred2 == 0 else "Bad Outcome (1)",
+                        "Prob_Good (%)": round(prob_good2, 2),
+                        "Prob_Bad (%)": round(prob_bad2, 2),
+                        "NIHSS7_coding": auto_nihss7
+                    }
+                    # Sertakan seluruh input fitur yang dipakai model mRS90
+                    for col in input_mrs90.columns:
+                        record[col] = input_mrs90[col].iloc[0]
+
+                    st.session_state.history.append(record)
                 except Exception as e:
                     st.error(f"Terjadi kesalahan saat prediksi mRS 90 hari: {e}")
 
@@ -565,3 +610,37 @@ if st.session_state.nihss7_done:
             </div>
             """, unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
+
+# ==============================================================================
+# 8. RIWAYAT DIAGNOSIS & DOWNLOAD CSV
+# ==============================================================================
+st.divider()
+st.markdown('<div class="card"><div class="card-title">🗂️ Riwayat Diagnosis & Ekspor CSV</div>', unsafe_allow_html=True)
+
+if len(st.session_state.history) > 0:
+    history_df = pd.DataFrame(st.session_state.history)
+    # Tampilkan data terbaru di paling atas
+    st.dataframe(
+        history_df.iloc[::-1].reset_index(drop=True),
+        use_container_width=True,
+        hide_index=True
+    )
+
+    csv_data = history_df.to_csv(index=False).encode("utf-8")
+    col_dl, col_clear = st.columns([2, 1])
+    with col_dl:
+        st.download_button(
+            label="📥 Download History (CSV)",
+            data=csv_data,
+            file_name=f"riwayat_diagnosis_stroke_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+    with col_clear:
+        if st.button("🗑️ Hapus Riwayat", key="btn_clear_history"):
+            st.session_state.history = []
+            st.rerun()
+else:
+    st.info("Belum ada riwayat diagnosis. Klik **Diagnosis NIHSS 7 Hari** atau **Diagnosis mRS 90 Hari** untuk mulai mencatat riwayat.")
+
+st.markdown('</div>', unsafe_allow_html=True)
